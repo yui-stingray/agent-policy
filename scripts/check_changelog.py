@@ -9,11 +9,14 @@ import argparse
 import re
 import sys
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 
 
 VERSION_HEADING_RE = re.compile(r"^##\s+(?P<version>\d+\.\d+\.\d+)(?:\s+-\s+.*)?$")
 DEVELOPMENT_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+\.dev\d+$")
+FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?P<padding> +|$)")
 
 
 def load_project_version(pyproject_path: Path) -> str:
@@ -22,10 +25,39 @@ def load_project_version(pyproject_path: Path) -> str:
         return str(tomllib.load(handle)["project"]["version"])
 
 
+def _section_headings(lines: list[str]) -> Iterator[tuple[int, str]]:
+    """Yield section headings, skipping fenced code examples."""
+    fence = ""
+    list_indent = 0
+    for index, source in enumerate(lines):
+        line = source.expandtabs(4)
+        if not fence:
+            # A fence inside a list item cannot enclose a top-level heading.
+            if list_indent and (not line.strip() or line.startswith(" " * list_indent)):
+                continue
+            item = LIST_ITEM_RE.match(line)
+            if item:
+                padding = len(item["padding"])
+                list_indent = item.start("padding") + (padding if 1 <= padding <= 4 else 1)
+                continue
+            list_indent = 0
+        marker_line = FENCE_RE.match(line)
+        if marker_line:
+            marker, rest = marker_line.groups()
+            if fence:
+                if marker.startswith(fence) and not rest.strip(" \t"):
+                    fence = ""
+            elif marker[0] == "~" or "`" not in rest:
+                fence = marker
+        elif not fence and line.startswith("## "):
+            yield index, source
+
+
 def changelog_versions(changelog_path: Path) -> list[str]:
     """Return semantic versions that have a second-level changelog heading."""
     versions: list[str] = []
-    for line in changelog_path.read_text(encoding="utf-8").splitlines():
+    lines = changelog_path.read_text(encoding="utf-8").splitlines()
+    for _, line in _section_headings(lines):
         match = VERSION_HEADING_RE.match(line)
         if match:
             versions.append(match.group("version"))
@@ -41,23 +73,18 @@ def extract_release_notes(changelog_path: Path, version: str) -> str:
     """Return the changelog body for one version heading."""
     lines = changelog_path.read_text(encoding="utf-8").splitlines()
     heading = re.compile(rf"^##\s+{re.escape(version)}(?:\s+-\s+.*)?$")
-    start: int | None = None
-    for index, line in enumerate(lines):
+    headings = _section_headings(lines)
+    for index, line in headings:
         if heading.match(line):
             start = index + 1
             break
-    if start is None:
+    else:
         raise ValueError(
             f"selected changelog is missing release notes for version {version}"
         )
 
-    body: list[str] = []
-    for line in lines[start:]:
-        if line.startswith("## "):
-            break
-        body.append(line)
-
-    notes = "\n".join(body).strip()
+    end = next((index for index, _ in headings), len(lines))
+    notes = "\n".join(lines[start:end]).strip()
     if not notes:
         raise ValueError(
             f"selected changelog has an empty release notes section for version {version}"
