@@ -7,6 +7,8 @@ package is still alpha.
 
 ## Unreleased
 
+- Preserve fenced code examples and the changes that follow them when
+  extracting a version's GitHub Release notes.
 - Began the next development cycle as `0.1.19.dev0`, distinct from the latest
   public PyPI release `0.1.18`, so unreleased documentation and release-control
   artifacts cannot reuse its immutable published identity.

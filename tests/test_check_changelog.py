@@ -25,6 +25,7 @@ def test_changelog_versions_extract_semver_headings(tmp_path: Path) -> None:
         "# Changelog\n\n"
         "## 0.1.4 - 2026-04-30\n\n"
         "- Current release.\n\n"
+        "```markdown\n## 9.9.9\n```\n\n"
         "## Not a version\n\n"
         "## 0.1.3\n",
         encoding="utf-8",
@@ -60,6 +61,17 @@ def test_extract_release_notes_returns_selected_body(tmp_path: Path) -> None:
     )
 
 
+def test_extract_release_notes_ends_after_fenced_list_item(tmp_path: Path) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    body = "- ```python\n  print('example')\n  ```\n"
+    changelog.write_text(
+        f"## 0.1.6\n\n{body}## 0.1.5\n\n- Older release.\n",
+        encoding="utf-8",
+    )
+
+    assert MODULE.extract_release_notes(changelog, "0.1.6") == body
+
+
 def test_main_extracts_notes_from_explicit_release_changelog(tmp_path: Path) -> None:
     changelog = tmp_path / "release-changelog.md"
     notes = tmp_path / "release-notes.md"
@@ -83,6 +95,58 @@ def test_main_extracts_notes_from_explicit_release_changelog(tmp_path: Path) -> 
         == 0
     )
     assert notes.read_text(encoding="utf-8") == "- Historical release.\n"
+
+
+@pytest.mark.parametrize("marker,other_marker", [("`", "~"), ("~", "`")])
+def test_main_preserves_fenced_examples_in_release_notes(
+    tmp_path: Path, marker: str, other_marker: str
+) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    notes = tmp_path / "notes.md"
+    body = (
+        "Example changelog:\n\n"
+        f"{marker * 4}markdown\n"
+        f"{marker * 3}\n"
+        "## Example after a shorter fence\n"
+        f"{other_marker * 4}\n"
+        "## Example after a different fence\n"
+        f"{marker * 5}\n\n"
+        "- More release notes.\n"
+    )
+    changelog.write_text(
+        f"## 0.1.6\n\n{body}\n## 0.1.5\n\n- Older release.\n",
+        encoding="utf-8",
+    )
+
+    assert (
+        MODULE.main(
+            [
+                "check_changelog.py",
+                "--changelog",
+                str(changelog),
+                "--version",
+                "0.1.6",
+                "--write-notes",
+                str(notes),
+            ]
+        )
+        == 0
+    )
+    assert notes.read_text(encoding="utf-8") == body
+
+
+def test_main_rejects_version_heading_found_only_in_example(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(
+        "## Unreleased\n\n```markdown\n## 0.1.6\n\n- Example only.\n```\n",
+        encoding="utf-8",
+    )
+
+    args = ["check_changelog.py", "--changelog", str(changelog), "--version", "0.1.6"]
+    assert MODULE.main(args) == 1
+    assert "missing release notes for version 0.1.6" in capsys.readouterr().err
 
 
 def test_main_uses_unreleased_notes_for_development_version(tmp_path: Path) -> None:
